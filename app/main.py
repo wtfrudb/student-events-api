@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session
 from .database import Base, engine, get_db
 from . import models, schemas
 
+from .internal import router as internal_router
+from .internal_security import validate_internal_key_configuration
+
 
 # Включаем проверку внешних ключей SQLite
 @sqlalchemy_event.listens_for(engine, "connect")
@@ -25,6 +28,7 @@ def enable_foreign_keys(connection, record):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    validate_internal_key_configuration()
     Base.metadata.create_all(bind=engine)
     yield
 
@@ -37,6 +41,11 @@ app = FastAPI(
 )
 
 app.middleware("http")(rate_limit_middleware)
+
+app.include_router(internal_router)
+
+from .v3 import router as v3_router
+app.include_router(v3_router)
 
 @app.get("/")
 def home():
@@ -383,6 +392,22 @@ def read_registration(
     db: Session = Depends(get_db)
 ):
     return get_object(db, models.Registration, registration_id)
+
+
+@app.get(
+    "/api/v1/registrations",
+    response_model=list[schemas.RegistrationRead],
+    tags=["Registrations"],
+    summary="Получить список всех регистраций",
+    dependencies=[Depends(verify_api_key)]
+)
+def list_registrations(
+    db: Session = Depends(get_db)
+):
+    return db.scalars(
+        select(models.Registration)
+        .order_by(models.Registration.id)
+    ).all()
 
 
 @app.put(
